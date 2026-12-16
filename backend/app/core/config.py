@@ -1,0 +1,80 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "Legal-Banking-Finance RAG API"
+    app_version: str = "1.0.0"
+    log_level: str = "INFO"
+
+    # Groq LLM (strictly Groq only)
+    groq_api_key: str = ""
+    groq_model_main: str = "llama-3.3-70b-versatile"
+    groq_model_fast: str = "llama-3.1-8b-instant"
+    groq_model_vision: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+    groq_model_stt: str = "whisper-large-v3"
+
+    # Voice input limits & tuning
+    voice_max_seconds: int = 60
+    voice_max_mb: int = 10
+    voice_rate_limit_per_min: int = 20
+    voice_confidence_threshold: float = 0.55
+
+    # Local embeddings & reranker
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    sparse_embedding_model: str = "Qdrant/bm25"
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    embedding_threads: int = 2
+    embedding_batch_size: int = 16
+    ingestion_timeout_seconds: int = 300
+
+    # Web search
+    web_search_provider: Literal["duckduckgo", "tavily"] = "duckduckgo"
+    tavily_api_key: str = ""
+
+    # Infrastructure
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_knowledge_collection: str = "knowledge_chunks"
+    qdrant_memory_collection: str = "long_term_memory"
+    redis_url: str = "redis://localhost:6379/0"
+    database_url: str = "sqlite+aiosqlite:///./data/app.db"
+
+    # Workspace & upload limits
+    default_user_id: str = "default"
+    bot_default_name: str = "BOT"
+    max_upload_mb: int = 25
+    upload_dir: str = "./uploads"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # Agent harness & Think mode tuning
+    max_agent_steps: int = 10
+    agent_timeout_seconds: int = 90
+    rate_limit_requests_per_minute: int = 60
+
+    fast_top_k: int = 7
+    rerank_top_n: int = 5
+    confidence_threshold: float = 0.45
+    research_max_steps: int = 18
+    research_max_subquestions: int = 4
+    research_max_reflections: int = 2
+    research_timeout_sec: int = 180
+    research_rate_limit_per_minute: int = 15
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
