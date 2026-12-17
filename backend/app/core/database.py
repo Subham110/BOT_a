@@ -144,17 +144,18 @@ async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Lightweight SQLite column migrations for existing databases
-        migrations = [
-            ("chats", "think_mode", "BOOLEAN NOT NULL DEFAULT 0"),
-            ("messages", "mode", "VARCHAR(16) NOT NULL DEFAULT 'fast'"),
-            ("messages", "research_meta_json", "TEXT"),
-        ]
-        for table_name, col_name, col_ddl in migrations:
-            info = await conn.execute(text(f"PRAGMA table_info({table_name})"))
-            existing_cols = {row[1] for row in info.fetchall()}
-            if col_name not in existing_cols:
-                await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
+        # Lightweight SQLite column migrations for existing local SQLite databases
+        if conn.dialect.name == "sqlite":
+            migrations = [
+                ("chats", "think_mode", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("messages", "mode", "VARCHAR(16) NOT NULL DEFAULT 'fast'"),
+                ("messages", "research_meta_json", "TEXT"),
+            ]
+            for table_name, col_name, col_ddl in migrations:
+                info = await conn.execute(text(f"PRAGMA table_info({table_name})"))
+                existing_cols = {row[1] for row in info.fetchall()}
+                if col_name not in existing_cols:
+                    await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
 
 
 async def get_db() -> AsyncSession:

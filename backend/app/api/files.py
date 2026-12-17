@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -61,7 +62,15 @@ async def upload_project_file(
     await db.refresh(record)
     await set_file_progress(request.app.state.redis, record.id, 0, "queued")
 
-    background_tasks.add_task(process_file_ingestion, record.id, request.app.state.qdrant, request.app.state.redis)
+    if os.getenv("VERCEL") == "1":
+        # Serverless runtimes can freeze after returning HTTP 202, so ingest before replying.
+        await process_file_ingestion(record.id, request.app.state.qdrant, request.app.state.redis)
+        await db.refresh(record)
+        pct, stage = await get_file_progress(request.app.state.redis, record.id, record.status)
+    else:
+        background_tasks.add_task(process_file_ingestion, record.id, request.app.state.qdrant, request.app.state.redis)
+        pct, stage = 0, "queued"
+
     return FileRead(
         id=record.id,
         project_id=record.project_id,
@@ -72,8 +81,8 @@ async def upload_project_file(
         size_bytes=record.size_bytes,
         domain=record.domain,
         status=record.status,
-        progress=0,
-        stage="queued",
+        progress=pct,
+        stage=stage,
         chunk_count=record.chunk_count,
         injection_flagged=record.injection_flagged,
         error_message=record.error_message,
