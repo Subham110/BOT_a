@@ -76,16 +76,21 @@ Production-grade chat-based RAG platform with Multi-Agent LangGraph orchestratio
 
 ---
 
-## Running Tests & Builds
+## Running Tests & CI
 
-- **Backend Unit & E2E Tests**:
+- **Backend Unit Tests (fast, mocked external APIs)**:
   ```bash
-  docker compose exec backend pytest -v
+  docker compose exec -T backend pytest -m "not integration" -v
   ```
-- **Frontend Type-Check & Production Build**:
+- **Backend Live-Service Integration Tests (real Redis + Qdrant + SQLite)**:
   ```bash
-  docker compose exec frontend npm run build
+  docker compose exec -T backend pytest -m integration -v
   ```
+- **Frontend Unit Tests & Production Build**:
+  ```bash
+  cd frontend && npm test && npm run build
+  ```
+- **GitHub Actions CI (`.github/workflows/ci.yml`)**: Automatically runs `backend-unit`, `frontend-unit-and-build`, `integration-services` (with `redis:7.4-alpine` + `qdrant/qdrant:v1.13.4` service containers), and `docker-compose-smoke` on every push/PR to `main`.
 
 ---
 
