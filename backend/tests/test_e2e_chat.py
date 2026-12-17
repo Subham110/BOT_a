@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import pymupdf
+from fpdf import FPDF
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -132,15 +132,15 @@ async def test_end_to_end_project_upload_stream_hitl_resume(tmp_path: Path, monk
             cid = chat["id"]
 
             # 2. Upload PDF
-            pdf_buf = io.BytesIO()
-            doc = pymupdf.open()
-            doc.new_page().insert_text((72, 72), "Indemnity cap is USD 500,000.")
-            doc.save(pdf_buf)
-            doc.close()
+            pdf = FPDF()
+            pdf.set_font("Helvetica", size=11)
+            pdf.add_page()
+            pdf.multi_cell(0, 6, "Indemnity cap is USD 500,000.")
+            pdf_bytes = bytes(pdf.output())
 
             up = await client.post(
                 f"/projects/{pid}/files",
-                files={"file": ("test.pdf", pdf_buf.getvalue(), "application/pdf")},
+                files={"file": ("test.pdf", pdf_bytes, "application/pdf")},
                 data={"domain": "legal"},
             )
             assert up.status_code == 202

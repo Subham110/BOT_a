@@ -3,7 +3,7 @@ import base64
 from dataclasses import dataclass
 from pathlib import Path
 
-import pymupdf
+from pypdf import PdfReader
 from docx import Document
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
@@ -24,11 +24,11 @@ class ParsedSegment:
 
 def parse_pdf(file_path: Path) -> list[ParsedSegment]:
     segments: list[ParsedSegment] = []
-    with pymupdf.open(file_path) as doc:
-        for page_idx, page in enumerate(doc, start=1):
-            text = (page.get_text("text") or "").strip()
-            if text:
-                segments.append(ParsedSegment(text=text, page_or_sheet=f"Page {page_idx}"))
+    reader = PdfReader(str(file_path))
+    for page_idx, page in enumerate(reader.pages, start=1):
+        text = (page.extract_text() or "").strip()
+        if text:
+            segments.append(ParsedSegment(text=text, page_or_sheet=f"Page {page_idx}"))
     return segments
 
 
