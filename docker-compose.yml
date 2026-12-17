@@ -44,6 +44,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       DATABASE_URL: sqlite+aiosqlite:///./data/app.db
       UPLOAD_DIR: ./uploads
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https://[a-zA-Z0-9-]+\.vercel\.app$}
     ports:
       - "8000:8000"
     volumes:
@@ -79,6 +80,17 @@ services:
       - ./frontend/src:/app/src
       - ./frontend/index.html:/app/index.html
       - ./frontend/vite.config.ts:/app/vite.config.ts
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # Optional HTTPS tunnel exposing local Docker backend (8000) to the Vercel-hosted frontend
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: bot_a_tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://backend:8000
     depends_on:
       backend:
         condition: service_healthy
