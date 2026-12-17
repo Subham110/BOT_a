@@ -1,0 +1,195 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-unit:
+    name: Backend Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python & uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Install backend dependencies
+        run: uv pip install --system -e ".[dev]"
+
+      - name: Run unit tests
+        run: pytest -m "not integration" -v --junitxml=junit-unit.xml
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-unit-junit
+          path: backend/junit-unit.xml
+          if-no-files-found: ignore
+
+  frontend-unit-and-build:
+    name: Frontend Unit Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run Vitest unit tests
+        run: npm test
+
+      - name: Type-check & production Vite build
+        run: npm run build
+
+  integration-services:
+    name: Live Services Integration Tests (Redis + Qdrant)
+    needs: [backend-unit]
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      qdrant:
+        image: qdrant/qdrant:v1.13.4
+        ports:
+          - 6333:6333
+          - 6334:6334
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Wait for Qdrant readiness
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:6333/readyz >/dev/null 2>&1; then
+              echo "Qdrant is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Qdrant did not become ready in time" >&2
+          exit 1
+
+      - name: Set up Python & uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Install backend dependencies
+        run: uv pip install --system -e ".[dev]"
+
+      - name: Run live-service integration tests
+        env:
+          REDIS_URL: redis://localhost:6379/0
+          QDRANT_URL: http://localhost:6333
+        run: pytest -m integration -v --junitxml=junit-integration.xml
+
+      - name: Upload integration test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-integration-junit
+          path: backend/junit-integration.xml
+          if-no-files-found: ignore
+
+  docker-compose-smoke:
+    name: Docker Compose Build & Smoke Integration
+    needs: [backend-unit, frontend-unit-and-build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend & frontend images
+        run: docker compose build
+
+      - name: Verify no .env secrets baked into images
+        run: |
+          docker compose run --rm --no-deps -T backend sh -c "test ! -f /app/.env"
+          docker compose run --rm --no-deps -T frontend sh -c "test ! -f /app/.env"
+
+      - name: Start full Docker Compose stack
+        env:
+          GROQ_API_KEY: gsk-ci-smoke-placeholder
+        run: docker compose up -d
+
+      - name: Verify backend /health and frontend UI readiness
+        run: |
+          python3 - <<'EOF'
+          import json, time, urllib.request
+          for _ in range(45):
+              try:
+                  with urllib.request.urlopen("http://localhost:8000/health", timeout=3) as resp:
+                      body = json.loads(resp.read().decode())
+                      if resp.status == 200 and body.get("status") == "ok":
+                          print("Health OK:", body)
+                          assert body.get("version") == "1.0.0", f"Unexpected version: {body.get('version')}"
+                          break
+              except Exception:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("Backend /health failed to become ok")
+
+          for _ in range(20):
+              try:
+                  with urllib.request.urlopen("http://localhost:5173", timeout=3) as resp:
+                      if resp.status == 200:
+                          print("Frontend HTTP 200 OK")
+                          break
+              except Exception:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("Frontend :5173 failed to respond")
+          EOF
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs --tail 80
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose down -v
