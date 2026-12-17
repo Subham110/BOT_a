@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-const backendProxyTarget = process.env.BACKEND_PROXY_URL || 'http://localhost:8000'
+const backendProxyTarget = process.env.BACKEND_URL || process.env.BACKEND_PROXY_URL || 'http://localhost:8000'
 
 export default defineConfig({
   plugins: [react()],

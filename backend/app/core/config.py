@@ -1,6 +1,8 @@
+import os
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,6 +46,7 @@ class Settings(BaseSettings):
 
     # Infrastructure
     qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: str = ""
     qdrant_knowledge_collection: str = "knowledge_chunks"
     qdrant_memory_collection: str = "long_term_memory"
     redis_url: str = "redis://localhost:6379/0"
@@ -70,9 +73,26 @@ class Settings(BaseSettings):
     research_timeout_sec: int = 180
     research_rate_limit_per_minute: int = 15
 
+    @model_validator(mode="after")
+    def _apply_serverless_defaults(self) -> "Settings":
+        # Vercel Functions mount source under read-only /var/task; /tmp is the writable filesystem.
+        if os.getenv("VERCEL") == "1":
+            if self.upload_dir == "./uploads":
+                self.upload_dir = "/tmp/uploads"
+            if self.database_url == "sqlite+aiosqlite:///./data/app.db":
+                self.database_url = "sqlite+aiosqlite:////tmp/data/app.db"
+        return self
+
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        for env_key in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = os.getenv(env_key, "").strip()
+            if host:
+                origin = host if host.startswith(("http://", "https://")) else f"https://{host}"
+                if origin not in origins:
+                    origins.append(origin)
+        return origins
 
 
 @lru_cache

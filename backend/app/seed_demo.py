@@ -117,7 +117,11 @@ async def seed_workspace() -> None:
     seed_dir = Path("/app/seed") if Path("/app/seed").exists() else Path("../seed")
     files = generate_seed_files(seed_dir)
 
-    qdrant = AsyncQdrantClient(url=settings.qdrant_url, check_compatibility=False)
+    qdrant = AsyncQdrantClient(
+        url=settings.qdrant_url,
+        api_key=settings.qdrant_api_key or None,
+        check_compatibility=False,
+    )
     redis = Redis.from_url(settings.redis_url, decode_responses=True)
     cache = RedisCache(redis)
     session_factory = get_session_factory()
