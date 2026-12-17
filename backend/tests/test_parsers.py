@@ -1,7 +1,7 @@
 import io
 from pathlib import Path
 
-import pymupdf
+from fpdf import FPDF
 import pytest
 from docx import Document
 from fastapi import HTTPException, UploadFile
@@ -23,15 +23,24 @@ def test_clean_and_scan_detects_prompt_injection():
     assert "[im_start]" in cleaned
 
 
+def _write_sample_pdf(path: Path, pages: list[str]) -> None:
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=11)
+    for page_text in pages:
+        pdf.add_page()
+        pdf.multi_cell(0, 6, page_text)
+    pdf.output(str(path))
+
+
 def test_parse_pdf_preserves_pages(tmp_path: Path):
     pdf_path = tmp_path / "case.pdf"
-    doc = pymupdf.open()
-    page1 = doc.new_page()
-    page1.insert_text((72, 72), "Case No. 2026-CV-101: Breach of NDA indemnity clause.")
-    page2 = doc.new_page()
-    page2.insert_text((72, 72), "Page 2 damages assessment and legal precedent.")
-    doc.save(pdf_path)
-    doc.close()
+    _write_sample_pdf(
+        pdf_path,
+        [
+            "Case No. 2026-CV-101: Breach of NDA indemnity clause.",
+            "Page 2 damages assessment and legal precedent.",
+        ],
+    )
 
     segments = parse_pdf(pdf_path)
     assert len(segments) == 2
@@ -81,11 +90,7 @@ def test_parse_xlsx_is_sheet_aware(tmp_path: Path):
 
 def test_build_chunks_attaches_metadata(tmp_path: Path):
     pdf_path = tmp_path / "memo.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Quarterly liquidity ratio is 1.85 across all commercial branches.")
-    doc.save(pdf_path)
-    doc.close()
+    _write_sample_pdf(pdf_path, ["Quarterly liquidity ratio is 1.85 across all commercial branches."])
 
     segments = parse_pdf(pdf_path)
     chunks, flagged = build_chunks(

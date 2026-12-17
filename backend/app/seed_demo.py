@@ -3,7 +3,7 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-import pymupdf
+from fpdf import FPDF
 from docx import Document
 from openpyxl import Workbook
 from qdrant_client import AsyncQdrantClient
@@ -22,10 +22,13 @@ def generate_seed_files(seed_dir: Path) -> dict[str, Path]:
 
     # 1. Legal PDF (2 pages)
     legal_pdf = seed_dir / "acme_nda_breach_case.pdf"
-    doc = pymupdf.open()
-    p1 = doc.new_page()
-    p1.insert_text(
-        (56, 64),
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.set_font("Helvetica", size=10.5)
+    pdf.add_page()
+    pdf.multi_cell(
+        0,
+        5,
         "CASE BRIEF: APEX CORP v. MERIDIAN TECH INC. (CASE NO. 2026-CV-412)\n\n"
         "1. Background & Breach:\n"
         "On March 12, 2026, Meridian Tech disclosed proprietary pricing algorithms to a third-party\n"
@@ -36,21 +39,19 @@ def generate_seed_files(seed_dir: Path) -> dict[str, Path]:
         "  of willful misconduct or gross negligence where liability is uncapped.\n"
         "- Section 7.1 (Remedies): Non-breaching party may seek immediate preliminary injunctive\n"
         "  relief in the Chancery Division without posting bond.\n",
-        fontsize=10.5,
     )
-    p2 = doc.new_page()
-    p2.insert_text(
-        (56, 64),
+    pdf.add_page()
+    pdf.multi_cell(
+        0,
+        5,
         "3. Damages & Precedent Assessment:\n"
         "- Claimed Direct Damages: USD 420,000 (forensic audit + customer churn remediation).\n"
         "- Precedent (Vanguard Systems v. Orion LLC, 2024): Courts enforce contractual indemnity\n"
         "  caps unless clear documentary evidence proves intentional misappropriation.\n"
         "- Settlement Posture: Meridian offered USD 275,000; Apex counsel recommends countering\n"
         "  at USD 410,000 plus a 24-month non-compete audit covenant.\n",
-        fontsize=10.5,
     )
-    doc.save(legal_pdf)
-    doc.close()
+    pdf.output(str(legal_pdf))
 
     # 2. Banking DOCX
     banking_docx = seed_dir / "commercial_loan_kyc_policy.docx"
