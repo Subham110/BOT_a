@@ -42,6 +42,36 @@ def _research_partial_key(user_id: str, chat_id: str) -> str:
     return f"research_partial:{user_id}:{chat_id}"
 
 
+async def _safe_redis_get(redis: Any, key: str) -> str | None:
+    try:
+        return await redis.get(key)
+    except Exception as exc:
+        logger.warning("Redis GET skipped (%s): %s", key, exc)
+        return None
+
+
+async def _safe_redis_set(redis: Any, key: str, value: str, *, ex: int) -> None:
+    try:
+        await redis.set(key, value, ex=ex)
+    except Exception as exc:
+        logger.warning("Redis SET skipped (%s): %s", key, exc)
+
+
+async def _safe_redis_delete(redis: Any, key: str) -> None:
+    try:
+        await redis.delete(key)
+    except Exception as exc:
+        logger.warning("Redis DELETE skipped (%s): %s", key, exc)
+
+
+async def _safe_redis_exists(redis: Any, key: str) -> bool:
+    try:
+        return bool(await redis.exists(key))
+    except Exception as exc:
+        logger.warning("Redis EXISTS skipped (%s): %s", key, exc)
+        return False
+
+
 async def _run_sse_graph(
     *,
     request: Request,
@@ -56,7 +86,7 @@ async def _run_sse_graph(
 ) -> StreamingResponse:
     redis = request.app.state.redis
     qdrant = request.app.state.qdrant
-    await redis.delete(_cancel_key(user_id, chat_id))
+    await _safe_redis_delete(redis, _cancel_key(user_id, chat_id))
 
     if not hasattr(request.app.state, "active_streams"):
         request.app.state.active_streams = {}
@@ -73,17 +103,17 @@ async def _run_sse_graph(
     started_monotonic = time.monotonic()
     prior_elapsed = 0.0
     if is_resume:
-        try:
-            raw_partial = await redis.get(_research_partial_key(user_id, chat_id))
-            if raw_partial:
+        raw_partial = await _safe_redis_get(redis, _research_partial_key(user_id, chat_id))
+        if raw_partial:
+            try:
                 partial = json.loads(raw_partial)
                 research_todos = list(partial.get("todos", []))
                 research_sources = list(partial.get("sources", []))
                 prior_elapsed = float(partial.get("elapsed_sec", 0.0))
-        except Exception:
-            pass
+            except Exception:
+                pass
     else:
-        await redis.delete(_research_partial_key(user_id, chat_id))
+        await _safe_redis_delete(redis, _research_partial_key(user_id, chat_id))
 
     async def run_graph_task() -> None:
         nonlocal interrupt_payload
@@ -109,10 +139,10 @@ async def _run_sse_graph(
                     interrupt_payload = {"interrupt_id": int_id, **val}
                 else:
                     interrupt_payload = {"interrupt_id": int_id, "reason": str(val)}
-                await redis.set(_interrupt_mode_key(user_id, chat_id), mode, ex=3600)
+                await _safe_redis_set(redis, _interrupt_mode_key(user_id, chat_id), mode, ex=3600)
                 await event_queue.put({"event": "interrupt", "data": interrupt_payload})
             else:
-                await redis.delete(_interrupt_mode_key(user_id, chat_id))
+                await _safe_redis_delete(redis, _interrupt_mode_key(user_id, chat_id))
         except (asyncio.CancelledError, NodeCancelledError):
             await event_queue.put({"event": "_cancelled", "data": {}})
         except Exception as exc:
@@ -138,7 +168,7 @@ async def _run_sse_graph(
                     status_final = "stopped"
                     break
 
-                if await redis.get(_cancel_key(user_id, chat_id)) == "1":
+                if await _safe_redis_get(redis, _cancel_key(user_id, chat_id)) == "1":
                     cancel_event.set()
                     graph_task.cancel()
                     status_final = "stopped"
@@ -183,7 +213,8 @@ async def _run_sse_graph(
             elapsed_sec = round(prior_elapsed + max(0.0, time.monotonic() - started_monotonic), 1)
             if status_final == "interrupted":
                 if research_todos or research_sources:
-                    await redis.set(
+                    await _safe_redis_set(
+                        redis,
                         _research_partial_key(user_id, chat_id),
                         json.dumps(
                             {
@@ -207,7 +238,7 @@ async def _run_sse_graph(
                         "elapsed_sec": elapsed_sec,
                     }
                 )
-            await redis.delete(_research_partial_key(user_id, chat_id))
+            await _safe_redis_delete(redis, _research_partial_key(user_id, chat_id))
 
             assistant_text = "".join(accumulated_tokens).strip()
             if status_final == "stopped" and not assistant_text:
@@ -270,7 +301,7 @@ async def stop_chat_stream(
     user_id: str = Depends(get_workspace_user_id),
 ) -> StopStreamResponse:
     await get_owned_chat(db, chat_id, user_id)
-    await request.app.state.redis.set(_cancel_key(user_id, chat_id), "1", ex=60)
+    await _safe_redis_set(request.app.state.redis, _cancel_key(user_id, chat_id), "1", ex=60)
 
     active: dict[str, dict[str, Any]] = getattr(request.app.state, "active_streams", {})
     entry = active.get(f"{user_id}:{chat_id}")
@@ -351,7 +382,7 @@ async def stream_chat(
         user_prompt = f"[Attached files: {names}]\n{user_prompt}"
 
     target_thread_id = f"{user_id}:{project.id}:{chat_id}:{mode}"
-    has_checkpoint = bool(await request.app.state.redis.exists(f"lg:ns:{target_thread_id}"))
+    has_checkpoint = await _safe_redis_exists(request.app.state.redis, f"lg:ns:{target_thread_id}")
     graph_messages: list[Any] = []
     if not has_checkpoint:
         prior_rows = (
@@ -400,7 +431,7 @@ async def resume_chat_stream(
 ):
     chat = await get_owned_chat(db, chat_id, user_id)
     project = await get_owned_project(db, chat.project_id, user_id)
-    paused_mode = await request.app.state.redis.get(_interrupt_mode_key(user_id, chat_id)) or (
+    paused_mode = await _safe_redis_get(request.app.state.redis, _interrupt_mode_key(user_id, chat_id)) or (
         "research" if chat.think_mode else "fast"
     )
 

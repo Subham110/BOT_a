@@ -64,24 +64,34 @@ def test_vercel_serverless_settings_defaults(monkeypatch):
     assert "https://bot-a-preview.vercel.app" in cfg.cors_origin_list
 
 
-def test_root_vercel_json_multi_service_layout():
+def test_root_vercel_json_frontend_only_layout():
     root = Path(__file__).resolve().parents[2]
     data = json.loads((root / "vercel.json").read_text(encoding="utf-8"))
 
-    assert data["services"]["backend"] == {
-        "root": "backend",
-        "framework": "fastapi",
-        "entrypoint": "app/main.py",
-    }
-    assert data["services"]["frontend"] == {
-        "root": "frontend",
-        "framework": "vite",
-    }
-    assert data["rewrites"][0] == {
-        "source": "/api/(.*)",
-        "destination": {"service": "backend"},
-    }
+    assert "services" not in data
+    assert data["framework"] == "vite"
+    assert data["installCommand"] == "cd frontend && npm install"
+    assert data["buildCommand"] == "cd frontend && npm run build"
+    assert data["outputDirectory"] == "frontend/dist"
     assert data["rewrites"][-1] == {
         "source": "/(.*)",
-        "destination": {"service": "frontend"},
+        "destination": "/index.html",
     }
+
+
+@pytest.mark.asyncio
+async def test_cors_and_private_network_access_preflight():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.options(
+            "/projects",
+            headers={
+                "Origin": "https://bota-hazel.vercel.app",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+
+    assert res.status_code == 200
+    assert res.headers.get("access-control-allow-origin") == "https://bota-hazel.vercel.app"
+    assert res.headers.get("access-control-allow-private-network") == "true"
